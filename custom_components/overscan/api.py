@@ -1,13 +1,16 @@
 """Client for the local API of the Overscan TV service.
 
-The TV answers HTTP on port 8765:
+The TV answers HTTP on port 8765, every endpoint under ``/v1``:
 
-- ``GET /status`` needs no key and reads the sync state.
-- ``POST /register`` exchanges the code shown on the TV, under
-  Help & details -> Home automation, and a device name for an API key.
-- ``POST /start`` and ``POST /stop`` need HTTP Digest authentication
+- ``GET /v1/status`` needs no key and reads the sync state.
+- ``POST /v1/register`` exchanges the code shown on the TV, under
+  Settings -> External access, and a device name for an API key.
+- ``POST /v1/start`` and ``POST /v1/stop`` need HTTP Digest authentication
   (RFC 7616, SHA-256, qop=auth) with the name as the username and the key as
   the password, so the key never crosses the network.
+
+The port is open only while a device is registered or External access is open
+on the TV.
 
 This module has no Home Assistant imports so it can be tested on its own.
 """
@@ -26,6 +29,7 @@ import aiohttp
 from yarl import URL
 
 DEFAULT_PORT = 8765
+API_PREFIX = "/v1"
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=10)
 NAME_MAX_LENGTH = 64
 
@@ -48,12 +52,8 @@ class OverscanResponseError(OverscanError):
     """Something answered, but not as the Overscan API does."""
 
 
-class OverscanUnsupportedError(OverscanError):
-    """The Overscan version on the TV has no pairing; it needs an update."""
-
-
 class OverscanCodeError(OverscanError):
-    """The pairing code is wrong, or the Home automation page is not open."""
+    """The pairing code is wrong, or the External access page is not open."""
 
 
 class OverscanNameError(OverscanError):
@@ -73,10 +73,10 @@ class OverscanRefusedError(OverscanError):
 
 
 class OverscanScreenOffError(OverscanRefusedError):
-    """The TV refused /start because its screen is off."""
+    """The TV refused /v1/start because its screen is off."""
 
 
-# The 409 message /start gives while the screen is off (ServiceApp.SetSyncFromApi).
+# The 409 message /v1/start gives while the screen is off (ServiceApp.SetSyncFromApi).
 _SCREEN_OFF_MESSAGE = "the TV screen is off"
 
 SCREEN_ON = "on"
@@ -84,22 +84,22 @@ SCREEN_DIM = "dim"
 SCREEN_OFF = "off"
 SCREEN_STATES = (SCREEN_ON, SCREEN_DIM, SCREEN_OFF)
 
+# Sync is switched on but waits, with the lights released, until the menu opens
+# or /v1/start is sent: after the screen turned off, or when the service started.
+STATE_STANDBY = "standby"
 
 @dataclass(frozen=True, slots=True)
 class OverscanStatus:
-    """The reply to ``GET /status``."""
+    """The reply to ``GET /v1/status``."""
 
     state: str
     enabled: bool
     receiving: bool
     area: str | None
-    # on, dim or off; None when the TV doesn't report it ("unknown") or the
-    # Overscan version predates the field.
+    # on, dim or off; None when the TV doesn't report it ("unknown").
     screen: str | None
     version: str | None
     service_uptime_seconds: int | None
-    started_seconds_after_boot: int | None
-    first_launched_by: str | None
     raw: dict[str, Any]
 
     @classmethod
@@ -115,10 +115,13 @@ class OverscanStatus:
             screen=data.get("screen") if data.get("screen") in SCREEN_STATES else None,
             version=_text(data.get("version")),
             service_uptime_seconds=_whole(data.get("service_uptime_seconds")),
-            started_seconds_after_boot=_whole(data.get("started_seconds_after_boot")),
-            first_launched_by=_text(data.get("first_launched_by")),
             raw=data,
         )
+
+    @property
+    def syncing(self) -> bool:
+        """Sync is on and not waiting in standby."""
+        return self.enabled and self.state != STATE_STANDBY
 
 
 def _text(value: Any) -> str | None:
@@ -198,14 +201,16 @@ class OverscanClient:
 
     async def get_status(self) -> OverscanStatus:
         """Read the sync state. Needs no key."""
-        status, data, _ = await self._request("GET", "/status")
+        status, data, _ = await self._request("GET", f"{API_PREFIX}/status")
         if status != 200:
-            raise OverscanResponseError(f"The TV answered /status with HTTP {status}")
+            raise OverscanResponseError(f"The TV answered {API_PREFIX}/status with HTTP {status}")
         return OverscanStatus.from_json(data)
 
     async def register(self, code: str, name: str) -> tuple[str, str]:
         """Pair with the code shown on the TV. Returns the username and API key."""
-        status, data, _ = await self._request("POST", "/register", json_body={"code": normalize_code(code), "name": name})
+        status, data, _ = await self._request(
+            "POST", f"{API_PREFIX}/register", json_body={"code": normalize_code(code), "name": name}
+        )
         message = _error_message(data)
         if status == 200:
             username, key = (data.get("username"), data.get("api_key")) if isinstance(data, dict) else (None, None)
@@ -216,31 +221,28 @@ class OverscanClient:
             raise OverscanCodeError(message or "Wrong or expired code")
         if status == 400:
             raise OverscanNameError(message or "The TV refused the name", taken="already registered" in (message or ""))
-        if status in (404, 405):
-            raise OverscanUnsupportedError("This version of Overscan has no pairing; update it on the TV")
-        raise OverscanError(message or f"The TV answered /register with HTTP {status}")
+        raise OverscanError(message or f"The TV answered {API_PREFIX}/register with HTTP {status}")
 
     async def start(self) -> None:
-        """Turn sync on."""
-        await self._set_sync("/start")
+        """Turn sync on; this also ends a standby."""
+        await self._set_sync(True)
 
     async def stop(self) -> None:
         """Turn sync off."""
-        await self._set_sync("/stop")
+        await self._set_sync(False)
 
-    async def _set_sync(self, path: str) -> None:
+    async def _set_sync(self, enabled: bool) -> None:
         if not self._username or not self._api_key:
             raise OverscanAuthError("This TV has not been paired")
+        path = f"{API_PREFIX}/{'start' if enabled else 'stop'}"
         status, data = await self._signed_post(path)
         message = _error_message(data)
         if status == 200:
             return
         if status == 409:
-            if path == "/start" and message and message.strip().lower() == _SCREEN_OFF_MESSAGE.lower():
+            if enabled and message and message.strip().lower() == _SCREEN_OFF_MESSAGE.lower():
                 raise OverscanScreenOffError(message)
             raise OverscanRefusedError(message or "Sync can't change now")
-        if status in (404, 405):
-            raise OverscanUnsupportedError("This version of Overscan can't be controlled; update it on the TV")
         raise OverscanError(message or f"The TV answered {path} with HTTP {status}")
 
     async def _signed_post(self, path: str) -> tuple[int, Any]:

@@ -15,10 +15,11 @@ DEFAULT_DEVICE_NAME: Final = "Home Assistant"
 # The menu itself polls every two seconds; status is cheap to answer.
 SCAN_INTERVAL: Final = timedelta(seconds=10)
 
-# The states the TV service reports in /status.
+# The states the TV service reports in /v1/status.
 SYNC_STATES: Final = [
     "setup",
     "off",
+    "standby",
     "waiting",
     "connecting",
     "streaming",

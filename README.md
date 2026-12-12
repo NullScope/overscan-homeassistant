@@ -9,9 +9,10 @@ It talks to the TV over Overscan's local API on port 8765. Nothing goes through 
 
 ## Requirements
 
-- Overscan 1.2.4 or later on the TV, opened at least once since it was
-  installed. Its service then starts with the TV, so the API answers even while
-  Overscan's menu is closed.
+- Overscan with its local API on the TV.
+- On most TVs, Overscan's service starts with the TV, so the API answers while
+  Overscan's menu is closed. On TVs where it doesn't, the API answers once
+  Overscan has been opened after the TV was powered on.
 - Home Assistant 2025.2 or later, on the same network as the TV.
 - A fixed IP address for the TV, for example a DHCP reservation in your router.
   If the address changes, use **Reconfigure** on the integration to enter the
@@ -45,8 +46,9 @@ Home Assistant configuration, then restart Home Assistant.
 
 [![Open your Home Assistant instance and start setting up Overscan.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=overscan)
 
-1. On the TV, open Overscan → **Help & details → Home automation**. The page
-   shows the TV's IP address and a six-character pairing code. Keep it open.
+1. On the TV, open Overscan → **Settings → External access**. The page shows
+   the TV's IP address and a six-character pairing code. Keep it open: until a
+   device is paired, the TV answers only while this page is open.
 2. In Home Assistant, select the button above, or go to **Settings → Devices &
    services → Add integration** and choose **Overscan**.
 3. Enter the TV's IP address.
@@ -58,15 +60,15 @@ The TV then shows **Registered Home Assistant**, and Home Assistant keeps the
 API key it received. The key itself is never sent again: starting and stopping
 sync are signed with HTTP Digest (SHA-256).
 
-The code works only while the Home automation page is open, and only once.
+The code works only while the External access page is open, and only once.
 After five wrong attempts, the TV shows a new one.
 
 ## Entities
 
 | Entity | Shows or does |
 | --- | --- |
-| **Sync** (switch) | On while sync is switched on. Turning it on or off works like Start and Stop in the TV menu |
-| **State** (sensor) | Setup needed, Off, Waiting, Connecting, Streaming, Restoring lights, Retrying, Stopped or Error |
+| **Sync** (switch) | On while sync is on. Turning it on or off works like Start and Stop in the TV menu |
+| **State** (sensor) | Setup needed, Off, Standby, Waiting, Connecting, Streaming, Restoring lights, Retrying, Stopped or Error |
 | **Screen** (sensor) | On, Dimmed or Off, from the TV's display state. Unknown on TVs that don't report it |
 | **Entertainment area** (diagnostic sensor) | The Hue Entertainment area Overscan uses |
 | **Receiving picture** (diagnostic binary sensor) | On while picture colors are arriving from the TV. Useful when sync is on but the lights don't follow the picture |
@@ -74,6 +76,12 @@ After five wrong attempts, the TV shows a new one.
 
 The state is read every 10 seconds and right after the switch is used. When the
 TV is unplugged or off the network, the entities become unavailable.
+
+When the TV's screen turns off, Overscan releases the lights and sync waits in
+**Standby**. It also waits there when the TV service starts, unless **Resume on
+wake** is on in Overscan's settings. The Sync switch shows off during Standby,
+because the lights don't follow the picture. Turning it on resumes sync, as
+opening Overscan's menu does.
 
 The TV doesn't start sync while its screen is off, so an automation can't light
 the room for a TV in standby. Turning the switch on then shows an error, and
@@ -102,10 +110,20 @@ automation:
 
 ## Pair again
 
-**Forget devices** on the TV's Home automation page removes every paired
-device. The next time Home Assistant tries to start or stop sync, it shows a
-notification to pair again: open the Home automation page on the TV and enter
-the new code.
+**Forget devices** on the TV's External access page removes every paired
+device. Once no device is paired and the page is closed, the TV stops answering
+on port 8765, so the entities become unavailable. To pair again:
+
+1. On the TV, open Overscan → **Settings → External access** and keep it open.
+2. In Home Assistant, go to **Settings → Devices & services → Overscan**, open
+   the menu of the TV's entry and choose **Reconfigure**.
+3. Enter the pairing code the TV shows, and save.
+
+If Home Assistant tries to start or stop sync while the page is still open, it
+also shows a notification to pair again, which does the same.
+
+Reconfigure also changes the TV's IP address. Leave the code empty to keep the
+current pairing.
 
 ## Security
 

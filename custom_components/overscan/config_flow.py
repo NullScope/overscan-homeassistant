@@ -21,7 +21,6 @@ from .api import (
     OverscanNameError,
     OverscanResponseError,
     OverscanStatus,
-    OverscanUnsupportedError,
     normalize_code,
     valid_name,
 )
@@ -30,6 +29,13 @@ from .const import CONF_API_KEY, CONF_CODE, DEFAULT_DEVICE_NAME, DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 HOST_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
+RECONFIGURE_SCHEMA = vol.Schema(
+    {
+        vol.Required(CONF_HOST): str,
+        vol.Optional(CONF_CODE): str,
+        vol.Optional(CONF_NAME): str,
+    }
+)
 
 
 class OverscanConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -58,7 +64,7 @@ class OverscanConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Ask for the code on the TV's Home automation page and register."""
+        """Ask for the code on the TV's External access page and register."""
         assert self._host is not None
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -105,22 +111,39 @@ class OverscanConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Change the TV's address, keeping the key."""
+        """Change the TV's address, and pair again when a code is given.
+
+        After Forget devices the TV closes its port once External access is
+        left, so Home Assistant never gets the refusal that starts reauth.
+        Pairing again here is the way back.
+        """
         entry = self._get_reconfigure_entry()
+        port = entry.data.get(CONF_PORT, DEFAULT_PORT)
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
             if host != entry.data[CONF_HOST]:
                 self._async_abort_entries_match({CONF_HOST: host})
-            if await self._check_status(host, errors, entry.data.get(CONF_PORT, DEFAULT_PORT)) is not None:
-                return self.async_update_reload_and_abort(
-                    entry, title=f"Overscan ({host})", data_updates={CONF_HOST: host}
-                )
+            data_updates: dict[str, Any] = {CONF_HOST: host}
+            if await self._check_status(host, errors, port) is not None:
+                if user_input.get(CONF_CODE, "").strip():
+                    credentials = await self._register(host, user_input, errors, port)
+                    if credentials is not None:
+                        data_updates |= dict(zip((CONF_USERNAME, CONF_API_KEY), credentials, strict=True))
+                if not errors:
+                    return self.async_update_reload_and_abort(
+                        entry, title=f"Overscan ({host})", data_updates=data_updates
+                    )
+        suggested = {
+            CONF_HOST: entry.data[CONF_HOST],
+            CONF_NAME: entry.data.get(CONF_USERNAME, DEFAULT_DEVICE_NAME),
+        }
+        if user_input is not None:
+            # The code is single-use, so a failed attempt doesn't keep it in the form.
+            suggested |= {key: value for key, value in user_input.items() if key != CONF_CODE}
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(
-                HOST_SCHEMA, user_input or {CONF_HOST: entry.data[CONF_HOST]}
-            ),
+            data_schema=self.add_suggested_values_to_schema(RECONFIGURE_SCHEMA, suggested),
             errors=errors,
             description_placeholders={"port": str(DEFAULT_PORT)},
         )
@@ -142,7 +165,7 @@ class OverscanConfigFlow(ConfigFlow, domain=DOMAIN):
         self, host: str, user_input: dict[str, Any], errors: dict[str, str], port: int = DEFAULT_PORT
     ) -> tuple[str, str] | None:
         code = normalize_code(user_input[CONF_CODE])
-        name = user_input[CONF_NAME].strip()
+        name = user_input.get(CONF_NAME, DEFAULT_DEVICE_NAME).strip()
         if not code:
             errors[CONF_CODE] = "invalid_code"
             return None
@@ -156,8 +179,6 @@ class OverscanConfigFlow(ConfigFlow, domain=DOMAIN):
             errors[CONF_CODE] = "invalid_code"
         except OverscanNameError as err:
             errors[CONF_NAME] = "name_taken" if err.taken else "invalid_name"
-        except OverscanUnsupportedError:
-            errors["base"] = "pairing_unsupported"
         except OverscanConnectionError:
             errors["base"] = "cannot_connect"
         except OverscanResponseError:

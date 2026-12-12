@@ -50,7 +50,7 @@ SCREEN = OverscanSensorDescription(
     translation_key="screen",
     device_class=SensorDeviceClass.ENUM,
     options=list(SCREEN_STATES),
-    # Unknown where the TV doesn't report it or Overscan predates the field.
+    # Unknown where the TV doesn't report it.
     value_fn=lambda status: status.screen,
 )
 SERVICE_STARTED = SensorEntityDescription(

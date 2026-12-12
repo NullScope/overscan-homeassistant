@@ -12,6 +12,7 @@
         "state": {
           "setup": "mdi:cog-outline",
           "off": "mdi:power-off",
+          "standby": "mdi:power-sleep",
           "waiting": "mdi:timer-sand",
           "connecting": "mdi:lan-pending",
           "streaming": "mdi:television-ambient-light",

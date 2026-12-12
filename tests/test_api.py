@@ -15,7 +15,6 @@ from custom_components.overscan.api import (
     OverscanResponseError,
     OverscanScreenOffError,
     OverscanStatus,
-    OverscanUnsupportedError,
     digest_response,
     normalize_code,
     parse_challenge,
@@ -68,9 +67,20 @@ def test_screen_field() -> None:
     base = {"app": "Overscan", "state": "off"}
     for value in ("on", "dim", "off"):
         assert OverscanStatus.from_json(base | {"screen": value}).screen == value
-    # "unknown" from TVs that don't report it, and Overscan versions without the field.
+    # "unknown" from TVs that don't report it.
     assert OverscanStatus.from_json(base | {"screen": "unknown"}).screen is None
-    assert OverscanStatus.from_json(base).screen is None
+
+
+async def test_start_ends_standby(mock_tv: MockTv) -> None:
+    mock_tv.status.update(state="standby", enabled=True)
+    async with aiohttp.ClientSession() as session:
+        username, key = await OverscanClient(session, "127.0.0.1", mock_tv.server.port).register("K7Q2MX", "HA")
+        client = OverscanClient(session, "127.0.0.1", mock_tv.server.port, username, key)
+        status = await client.get_status()
+        assert status.enabled and not status.syncing
+        await client.start()
+        status = await client.get_status()
+        assert (status.state, status.syncing) == ("connecting", True)
 
 
 async def test_start_refused_while_screen_is_off(mock_tv: MockTv) -> None:
@@ -112,13 +122,13 @@ async def test_status_register_start_stop(mock_tv: MockTv) -> None:
         await paired.start()
         assert mock_tv.status["enabled"] is True
         # Challenge first, then the signed request.
-        assert mock_tv.requests == [("POST", "/start", False), ("POST", "/start", True)]
+        assert mock_tv.requests == [("POST", "/v1/start", False), ("POST", "/v1/start", True)]
 
         mock_tv.requests.clear()
         await paired.stop()
         assert mock_tv.status["enabled"] is False
         # The nonce is reused with the next counter: one round trip.
-        assert mock_tv.requests == [("POST", "/stop", True)]
+        assert mock_tv.requests == [("POST", "/v1/stop", True)]
 
 
 async def test_stale_nonce_is_renewed(mock_tv: MockTv) -> None:
@@ -130,7 +140,7 @@ async def test_stale_nonce_is_renewed(mock_tv: MockTv) -> None:
         mock_tv.requests.clear()
         await client.stop()
         assert mock_tv.status["enabled"] is False
-        assert mock_tv.requests == [("POST", "/stop", True), ("POST", "/stop", True)]
+        assert mock_tv.requests == [("POST", "/v1/stop", True), ("POST", "/v1/stop", True)]
 
 
 async def test_wrong_key_and_forgotten_device(mock_tv: MockTv) -> None:
@@ -166,16 +176,12 @@ async def test_refused_and_name_errors(mock_tv: MockTv) -> None:
             await OverscanClient(session, "127.0.0.1", mock_tv.server.port, username, key).start()
 
 
-async def test_unreachable_wrong_device_and_old_version(mock_tv: MockTv) -> None:
+async def test_unreachable_and_wrong_device(mock_tv: MockTv) -> None:
     async with aiohttp.ClientSession() as session:
         port = mock_tv.server.port
         mock_tv.status["app"] = "Something else"
         with pytest.raises(OverscanResponseError):
             await OverscanClient(session, "127.0.0.1", port).get_status()
-
-        mock_tv.pairing = False
-        with pytest.raises(OverscanUnsupportedError):
-            await OverscanClient(session, "127.0.0.1", port).register("K7Q2MX", "HA")
 
         await mock_tv.close()
         with pytest.raises(OverscanConnectionError):

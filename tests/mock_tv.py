@@ -30,8 +30,7 @@ def _parse(header: str | None) -> dict[str, str] | None:
 class MockTv:
     """Holds the TV's state; tests change it directly."""
 
-    def __init__(self, *, pairing: bool = True) -> None:
-        self.pairing = pairing
+    def __init__(self) -> None:
         self.status: dict[str, Any] = {
             "app": "Overscan",
             "version": "1.2.4",
@@ -41,8 +40,6 @@ class MockTv:
             "area": "Living room",
             "screen": "on",
             "service_uptime_seconds": 120,
-            "started_seconds_after_boot": 72,
-            "first_launched_by": "system",
         }
         self.code: str | None = "K7Q2MX"
         self.clients: dict[str, str] = {}  # name -> HA1
@@ -53,10 +50,10 @@ class MockTv:
 
     def app(self) -> web.Application:
         app = web.Application()
-        app.router.add_get("/status", self._status)
-        app.router.add_post("/register", self._register)
-        app.router.add_post("/start", self._start)
-        app.router.add_post("/stop", self._stop)
+        app.router.add_get("/v1/status", self._status)
+        app.router.add_post("/v1/register", self._register)
+        app.router.add_post("/v1/start", self._start)
+        app.router.add_post("/v1/stop", self._stop)
         return app
 
     async def start(self, port: int | None = None) -> int:
@@ -80,8 +77,6 @@ class MockTv:
 
     async def _register(self, request: web.Request) -> web.Response:
         self._record(request)
-        if not self.pairing:
-            return web.json_response({"error": "not found"}, status=404)
         try:
             body = await request.json()
             code, name = body["code"], body["name"]
@@ -124,6 +119,7 @@ class MockTv:
         # ServiceApp.SetSyncFromApi: /start needs the screen on; /stop always works.
         if enabled and self.status.get("screen") == "off":
             return web.json_response({"error": "the TV screen is off"}, status=409)
+        # A start ends a standby, as opening the menu does.
         self.status["enabled"] = enabled
         self.status["state"] = "connecting" if enabled else "off"
         return web.json_response({"enabled": enabled})

@@ -112,6 +112,20 @@ async def test_switch_starts_and_stops_sync(hass: HomeAssistant, mock_tv: MockTv
     assert hass.states.get("switch.overscan_sync").state == "off"
 
 
+async def test_switch_is_off_in_standby_and_resumes(hass: HomeAssistant, mock_tv: MockTv) -> None:
+    # Sync left on waits in standby after the screen turned off; the lights are released.
+    mock_tv.status.update(state="standby", enabled=True)
+    await _paired_entry(hass, mock_tv)
+    assert hass.states.get("switch.overscan_sync").state == "off"
+    assert hass.states.get("sensor.overscan_state").state == "standby"
+
+    await _switch(hass, SERVICE_TURN_ON)
+    await hass.async_block_till_done()
+    assert ("POST", "/v1/start", True) in mock_tv.requests
+    assert hass.states.get("switch.overscan_sync").state == "on"
+    assert hass.states.get("sensor.overscan_state").state == "connecting"
+
+
 async def test_refusal_is_reported(hass: HomeAssistant, mock_tv: MockTv) -> None:
     await _paired_entry(hass, mock_tv)
     mock_tv.refusal = "choose a room first"

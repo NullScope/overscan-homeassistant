@@ -88,16 +88,6 @@ async def test_cannot_connect_and_not_overscan(hass: HomeAssistant, mock_tv_defa
     assert result["errors"] == {"base": "not_overscan"}
 
 
-async def test_old_overscan_cannot_pair(hass: HomeAssistant, mock_tv_default_port: MockTv) -> None:
-    mock_tv_default_port.pairing = False
-    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_HOST: HOST})
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_CODE: "K7Q2MX", CONF_NAME: "Home Assistant"}
-    )
-    assert result["errors"] == {"base": "pairing_unsupported"}
-
-
 async def test_already_configured(hass: HomeAssistant, mock_tv_default_port: MockTv) -> None:
     MockConfigEntry(
         domain=DOMAIN, data={CONF_HOST: HOST, CONF_PORT: 8765, CONF_USERNAME: "a", CONF_API_KEY: "b"}
@@ -140,3 +130,30 @@ async def test_reconfigure_changes_address(hass: HomeAssistant, mock_tv_default_
     assert result["reason"] == "reconfigure_successful"
     assert entry.data[CONF_HOST] == HOST
     assert entry.data[CONF_API_KEY] == "key"
+    assert not mock_tv_default_port.clients
+
+
+async def test_reconfigure_pairs_again(hass: HomeAssistant, mock_tv_default_port: MockTv) -> None:
+    """After Forget devices the TV's port closes, so no reauth comes; Reconfigure pairs again."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_HOST: HOST, CONF_PORT: 8765, CONF_USERNAME: "Home Assistant", CONF_API_KEY: "old"},
+    )
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: HOST, CONF_CODE: "WRONG2", CONF_NAME: "Home Assistant"}
+    )
+    assert result["errors"] == {CONF_CODE: "invalid_code"}
+    assert entry.data[CONF_API_KEY] == "old"
+
+    with _skip_setup():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: HOST, CONF_CODE: "K7Q2MX", CONF_NAME: "Home Assistant"}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_USERNAME] == "Home Assistant"
+    assert entry.data[CONF_API_KEY] not in ("old", "")
+    assert mock_tv_default_port.clients.keys() == {"Home Assistant"}

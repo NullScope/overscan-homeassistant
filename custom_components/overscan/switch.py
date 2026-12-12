@@ -11,12 +11,12 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import (
+    STATE_STANDBY,
     OverscanAuthError,
     OverscanConnectionError,
     OverscanError,
     OverscanRefusedError,
     OverscanScreenOffError,
-    OverscanUnsupportedError,
 )
 from .const import DOMAIN
 from .coordinator import OverscanConfigEntry
@@ -36,14 +36,16 @@ async def async_setup_entry(
 
 
 class OverscanSyncSwitch(OverscanEntity, SwitchEntity):
-    """On while sync is switched on, as with the TV menu's Start and Stop.
+    """On while sync is on, as with the TV menu's Start and Stop.
 
+    Off while sync waits in standby, as it does after the screen turned off: the
+    lights don't follow the picture then, and turning the switch on resumes.
     The TV refuses to start while its screen is off; stopping always works.
     """
 
     @property
     def is_on(self) -> bool:
-        return self.coordinator.data.enabled
+        return self.coordinator.data.syncing
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._set_sync(True)
@@ -68,8 +70,6 @@ class OverscanSyncSwitch(OverscanEntity, SwitchEntity):
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="refused", translation_placeholders={"reason": str(err)}
             ) from err
-        except OverscanUnsupportedError as err:
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="unsupported") from err
         except OverscanConnectionError as err:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="cannot_connect", translation_placeholders={"error": str(err)}
@@ -79,5 +79,7 @@ class OverscanSyncSwitch(OverscanEntity, SwitchEntity):
                 translation_domain=DOMAIN, translation_key="command_failed", translation_placeholders={"error": str(err)}
             ) from err
         # Show the change now; the next poll brings the state as sync connects.
-        self.coordinator.async_set_updated_data(replace(self.coordinator.data, enabled=enabled))
+        data = self.coordinator.data
+        state = "waiting" if enabled and data.state == STATE_STANDBY else data.state
+        self.coordinator.async_set_updated_data(replace(data, enabled=enabled, state=state))
         await self.coordinator.async_request_refresh()
