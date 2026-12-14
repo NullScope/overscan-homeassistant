@@ -8,7 +8,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import DEFAULT_PORT, OverscanClient
-from .const import CONF_API_KEY, DOMAIN
+from .art_mode import ArtModeReporter
+from .const import CONF_API_KEY, CONF_ART_MODE_ENTITY, DOMAIN
 from .coordinator import OverscanConfigEntry, OverscanCoordinator
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
@@ -32,6 +33,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: OverscanConfigEntry) -> 
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Art Mode reports for Pause via API, from the sensor chosen in the options.
+    reporter = ArtModeReporter(hass, coordinator)
+    reporter.async_set_entity(entry.options.get(CONF_ART_MODE_ENTITY))
+    entry.async_on_unload(reporter.async_stop)
+
+    async def _options_updated(hass: HomeAssistant, entry: OverscanConfigEntry) -> None:
+        reporter.async_set_entity(entry.options.get(CONF_ART_MODE_ENTITY))
+
+    entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
 
 

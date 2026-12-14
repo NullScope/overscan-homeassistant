@@ -11,6 +11,8 @@ The TV answers HTTP on port 8765, every endpoint under ``/v1``:
 - ``GET /v1/settings`` and ``POST /v1/settings/{field}/{value}`` read and
   change the picture settings and the room, with the same signing. The whole
   change is in the signed path; there is no body.
+- ``POST /v1/art-mode/{on|off|unknown}`` reports Art Mode from another
+  sensor, when the TV's Art Mode setting is Pause via API.
 
 The port is open only while a device is registered or External access is open
 on the TV.
@@ -103,6 +105,10 @@ AREAS_READY = "ready"
 
 # Art Mode settings on the TV: Keep syncing, Pause on TV, Pause via API.
 ART_MODE_POLICIES = ("sync", "tv", "external")
+# Pause via API: the TV holds sync until a paired device reports that artwork
+# has ended, at startup and after each time the screen was off.
+ART_MODE_EXTERNAL = "external"
+ART_MODE_READINGS = ("on", "off", "unknown")
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +336,17 @@ class OverscanClient:
         if status != 200:
             raise _command_error(path, status, data)
         return not isinstance(data, dict) or data.get("saved") is not False
+
+    async def report_art_mode(self, reading: str) -> bool:
+        """Report artwork on or off, for Pause via API. Returns whether sync is now held."""
+        if reading not in ART_MODE_READINGS:
+            raise OverscanError(f"Invalid Art Mode reading {reading!r}")
+        path = f"{API_PREFIX}/art-mode/{reading}"
+        status, data = await self._signed("POST", path)
+        if status != 200:
+            # 409 while the screen is off or another Art Mode setting is chosen.
+            raise _command_error(path, status, data)
+        return isinstance(data, dict) and data.get("art_paused") is True
 
     async def _set_sync(self, enabled: bool) -> None:
         path = f"{API_PREFIX}/{'start' if enabled else 'stop'}"

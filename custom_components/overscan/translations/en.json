@@ -65,6 +65,20 @@
       "reconfigure_successful": "Saved."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Art Mode signal",
+        "description": "For The Frame with Settings → Art Mode → Pause via API in Overscan. Choose a binary sensor that is on while artwork shows and off during ordinary viewing. Home Assistant reports it to the TV when it changes and after the TV wakes. Leave it empty to report nothing.",
+        "data": {
+          "art_mode_entity": "Art Mode sensor"
+        },
+        "data_description": {
+          "art_mode_entity": "Use a sensor that tracks artwork itself. A TV power switch, a paused film or a still picture can't tell artwork from viewing."
+        }
+      }
+    }
+  },
   "entity": {
     "binary_sensor": {
       "receiving": {

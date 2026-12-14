@@ -8,9 +8,11 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
 from .api import (
     DEFAULT_PORT,
@@ -24,7 +26,7 @@ from .api import (
     normalize_code,
     valid_name,
 )
-from .const import CONF_API_KEY, CONF_CODE, DEFAULT_DEVICE_NAME, DOMAIN
+from .const import CONF_API_KEY, CONF_ART_MODE_ENTITY, CONF_CODE, DEFAULT_DEVICE_NAME, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,6 +44,12 @@ class OverscanConfigFlow(ConfigFlow, domain=DOMAIN):
     """Pair Home Assistant with Overscan on a TV."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OverscanOptionsFlow:
+        """Choose the sensor reported as Art Mode."""
+        return OverscanOptionsFlow()
 
     def __init__(self) -> None:
         self._host: str | None = None
@@ -190,6 +198,23 @@ class OverscanConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.exception("Unexpected error registering with %s", host)
             errors["base"] = "unknown"
         return None
+
+
+OPTIONS_SCHEMA = vol.Schema(
+    {vol.Optional(CONF_ART_MODE_ENTITY): EntitySelector(EntitySelectorConfig(domain="binary_sensor"))}
+)
+
+
+class OverscanOptionsFlow(OptionsFlow):
+    """The Art Mode sensor for Pause via API. Leaving it empty stops the reports."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(OPTIONS_SCHEMA, self.config_entry.options),
+        )
 
 
 def _pair_schema(user_input: dict[str, Any] | None, default_name: str) -> vol.Schema:

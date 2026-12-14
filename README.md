@@ -106,11 +106,32 @@ If the TV can't start sync for another reason, for example because setup isn't
 finished, no room is chosen or Art Mode holds sync, turning the switch on shows
 the TV's reason.
 
-With **Pause via API**, the TV waits for another device to report Art Mode, at
-startup and after each wake, and holds sync until it hears that artwork has
-ended. This integration doesn't send those reports yet. Use Overscan's
-[Art Mode package](https://github.com/burkben/Overscan/blob/main/docs/home-assistant.md#optional-art-mode-signal),
-or choose **Keep syncing** or **Pause on TV** on the TV.
+### Art Mode on The Frame
+
+Overscan's **Settings → Art Mode** decides what sync does during artwork:
+**Keep syncing**, **Pause on TV**, where the TV detects artwork itself, or
+**Pause via API**, where another device reports it. Try **Pause on TV** first.
+Some TVs hide their Art app from Overscan; **Art Mode detected** shows whether
+the TV saw artwork since its service started.
+
+For **Pause via API**, Home Assistant can report artwork from a binary sensor
+that is on while artwork shows and off during ordinary viewing, for example a
+[template binary sensor](https://www.home-assistant.io/integrations/template/)
+over your Frame integration's Art Mode attribute. A TV power switch, a paused
+film or a still picture can't tell artwork from viewing.
+
+1. Go to **Settings → Devices & services → Overscan** and choose
+   **Configure** on the TV's entry.
+2. Choose the sensor as **Art Mode sensor**.
+3. On the TV, choose **Settings → Art Mode → Pause via API**.
+
+The TV holds sync at startup and after each time its screen was off, until it
+hears that artwork has ended. Home Assistant reports the sensor when it
+changes, and again whenever the TV has lost the reading, such as after a wake.
+It doesn't report while the screen is off or the sensor is unavailable, and
+reporting never starts or stops sync: an Art Mode pause only holds sync that
+is on. If the sensor stops working, choose **Keep syncing** or **Pause on TV**
+on the TV. Clear the sensor under **Configure** to stop reporting.
 
 ### Example: sync while a console is on
 

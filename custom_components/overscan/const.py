@@ -9,6 +9,8 @@ DOMAIN: Final = "overscan"
 
 CONF_API_KEY: Final = "api_key"
 CONF_CODE: Final = "code"
+# Option: the binary sensor whose state is reported as Art Mode.
+CONF_ART_MODE_ENTITY: Final = "art_mode_entity"
 
 DEFAULT_DEVICE_NAME: Final = "Home Assistant"
 

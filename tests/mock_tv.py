@@ -65,6 +65,7 @@ class MockTv:
         }
         # Setup not finished on the TV: settings answer 409.
         self.setup_done = True
+        self.art_reports: list[str] = []
         self.saves = True
         self.code: str | None = "K7Q2MX"
         self.clients: dict[str, str] = {}  # name -> HA1
@@ -81,6 +82,7 @@ class MockTv:
         app.router.add_post("/v1/stop", self._stop)
         app.router.add_get("/v1/settings", self._read_settings)
         app.router.add_post("/v1/settings/{field}/{value}", self._change_setting)
+        app.router.add_post("/v1/art-mode/{state}", self._art_mode)
         return app
 
     async def start(self, port: int | None = None) -> int:
@@ -168,6 +170,28 @@ class MockTv:
             self.status["area"] = next(area["name"] for area in self.settings["areas"] if area["id"] == value)
             return web.json_response({field: value, "saved": True})
         return web.json_response({"error": "invalid setting or value. See GET /v1/settings"}, status=400)
+
+    async def _art_mode(self, request: web.Request) -> web.Response:
+        """NativeSyncService.ObserveArtMode: only with Pause via API and the screen on."""
+        self._record(request)
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        state = request.match_info["state"]
+        if state not in ("on", "off", "unknown"):
+            return web.json_response({"error": "invalid setting or value. See GET /v1/settings"}, status=400)
+        if self.settings["art_mode_policy"] != "external" or self.status["screen"] == "off":
+            return web.json_response({"error": "the TV must be awake with Pause via API selected in Art Mode"}, status=409)
+        self.art_reports.append(state)
+        if state != "unknown":
+            self.settings["art_mode"] = state
+            self.settings["art_paused"] = state == "on"
+            self.settings["art_seen"] = self.settings["art_seen"] or state == "on"
+        return web.json_response({"art_mode": state, "art_paused": self.settings["art_paused"]})
+
+    def screen_off_and_on(self) -> None:
+        """A screen-off cycle: with Pause via API the TV holds sync and forgets the reading."""
+        if self.settings["art_mode_policy"] == "external":
+            self.settings.update(art_mode="unknown", art_paused=True)
 
     def _set(self, request: web.Request, enabled: bool) -> web.Response:
         self._record(request)
