@@ -1,9 +1,10 @@
 # Overscan for Home Assistant
 
 A Home Assistant integration for [Overscan](https://github.com/burkben/Overscan),
-which syncs Philips Hue lights with a Samsung Tizen TV. It shows the sync state
-and has a switch that starts and stops sync, so an automation can turn sync on
-when the TV switches to a game console or film.
+which syncs Philips Hue lights with a Samsung Tizen TV. It shows the sync state,
+has a switch that starts and stops sync, and selectors for the room and the
+picture settings. An automation can turn sync on when the TV switches to a game
+console or film.
 
 It talks to the TV over Overscan's local API on port 8765. Nothing goes through the cloud.
 
@@ -70,12 +71,25 @@ After five wrong attempts, the TV shows a new one.
 | **Sync** (switch) | On while sync is on. Turning it on or off works like Start and Stop in the TV menu |
 | **State** (sensor) | Setup needed, Off, Standby, Waiting, Connecting, Streaming, Restoring lights, Retrying, Stopped or Error |
 | **Screen** (sensor) | On, Dimmed or Off, from the TV's display state. Unknown on TVs that don't report it |
-| **Entertainment area** (diagnostic sensor) | The Hue Entertainment area Overscan uses |
+| **Room** (selector) | The Hue Entertainment area Overscan uses. Changing it during sync releases the old room before starting the new one. Rooms with the same name get a number |
+| **Brightness** (selector) | Dim, Standard, Bright, Brighter or Brightest, as in the TV menu |
+| **Color** (selector) | Average or Dominant |
+| **Response** (selector) | Current, Direct, Output-clocked or Fast, from Settings → Response experiment |
 | **Receiving picture** (diagnostic binary sensor) | On while picture colors are arriving from the TV. Useful when sync is on but the lights don't follow the picture |
+| **Resume on wake** (diagnostic binary sensor) | Whether sync left on resumes by itself after the TV wakes |
+| **Art Mode setting** (diagnostic sensor) | Keep syncing, Pause on TV or Pause via API, from Settings → Art Mode |
+| **Art Mode** (diagnostic sensor) | On or Off while the TV has a reading; unknown otherwise |
+| **Art Mode pause** (diagnostic binary sensor) | On while Art Mode, or a missing Art Mode report, holds sync |
+| **Art Mode detected** (diagnostic binary sensor) | Whether artwork was seen since the TV service started |
 | **Service started** (diagnostic sensor) | When Overscan's service on the TV last started |
 
-The state is read every 10 seconds and right after the switch is used. When the
-TV is unplugged or off the network, the entities become unavailable.
+The state and the settings are read every 10 seconds, and right after a switch
+or selector is used. When the TV is unplugged or off the network, the entities
+become unavailable. Until setup is finished on the TV, the selectors and the
+Resume on wake and Art Mode entities are unavailable. The Room selector is also
+unavailable while the TV reads the room list from the bridge.
+
+Resume on wake and the Art Mode setting can only be changed on the TV.
 
 When the TV's screen turns off, Overscan releases the lights and sync waits in
 **Standby**. It also waits there when the TV service starts, unless **Resume on
@@ -89,7 +103,14 @@ the Screen sensor shows Off. Turning sync off always works. On TVs that don't
 report their screen state, starting isn't blocked.
 
 If the TV can't start sync for another reason, for example because setup isn't
-finished or no room is chosen, turning the switch on shows the TV's reason.
+finished, no room is chosen or Art Mode holds sync, turning the switch on shows
+the TV's reason.
+
+With **Pause via API**, the TV waits for another device to report Art Mode, at
+startup and after each wake, and holds sync until it hears that artwork has
+ended. This integration doesn't send those reports yet. Use Overscan's
+[Art Mode package](https://github.com/burkben/Overscan/blob/main/docs/home-assistant.md#optional-art-mode-signal),
+or choose **Keep syncing** or **Pause on TV** on the TV.
 
 ### Example: sync while a console is on
 
@@ -110,17 +131,18 @@ automation:
 
 ## Pair again
 
-**Forget devices** on the TV's External access page removes every paired
-device. Once no device is paired and the page is closed, the TV stops answering
-on port 8765, so the entities become unavailable. To pair again:
+On the TV's External access page, you can forget one paired device or all of
+them. When Home Assistant's key stops working while the TV still answers, Home
+Assistant shows a notification to pair again: open External access on the TV
+and enter the code it shows.
+
+Once no device is paired and the page is closed, the TV stops answering on port
+8765, so the entities become unavailable instead. To pair again:
 
 1. On the TV, open Overscan → **Settings → External access** and keep it open.
 2. In Home Assistant, go to **Settings → Devices & services → Overscan**, open
    the menu of the TV's entry and choose **Reconfigure**.
 3. Enter the pairing code the TV shows, and save.
-
-If Home Assistant tries to start or stop sync while the page is still open, it
-also shows a notification to pair again, which does the same.
 
 Reconfigure also changes the TV's IP address. Leave the code empty to keep the
 current pairing.
@@ -128,7 +150,7 @@ current pairing.
 ## Security
 
 The API uses plain HTTP on your local network. Anyone on the network can read
-the sync state. Starting and stopping need the key, which never crosses the
+the sync state. Starting and stopping sync and the settings need the key, which never crosses the
 network, and each signed request can't be replayed, but the traffic isn't
 encrypted. Use it on a network you trust. Diagnostics downloads leave the key
 out.

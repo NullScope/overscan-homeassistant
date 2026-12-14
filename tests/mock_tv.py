@@ -1,5 +1,5 @@
-"""A stand-in for the Overscan TV service's local API, following tv/service/LocalApi.cs
-and tv/core/ApiAccess.cs in the Overscan repository."""
+"""A stand-in for the Overscan TV service's local API, following tv/service/LocalApi.cs,
+tv/service/ApiSettings.cs and tv/core/ApiAccess.cs in the Overscan repository."""
 
 from __future__ import annotations
 
@@ -12,6 +12,13 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 REALM = "Overscan"
+LIVING_ROOM = "00000000-0000-0000-0000-000000000001"
+KITCHEN = "00000000-0000-0000-0000-000000000002"
+CHOICES = {
+    "brightness": ["dim", "standard", "bright", "brighter", "brightest"],
+    "colour_mode": ["average", "dominant"],
+    "response_mode": ["current", "direct", "output-clocked", "fast"],
+}
 
 
 def _sha(text: str) -> str:
@@ -41,6 +48,24 @@ class MockTv:
             "screen": "on",
             "service_uptime_seconds": 120,
         }
+        self.settings: dict[str, Any] = {
+            "brightness": "standard",
+            "colour_mode": "average",
+            "response_mode": "output-clocked",
+            "area_id": LIVING_ROOM,
+            "areas": [{"id": LIVING_ROOM, "name": "Living room"}, {"id": KITCHEN, "name": "Kitchen"}],
+            "areas_state": "ready",
+            "choices": CHOICES,
+            "resume_on_wake": False,
+            "screen": "on",
+            "art_mode_policy": "sync",
+            "art_mode": "unknown",
+            "art_seen": False,
+            "art_paused": False,
+        }
+        # Setup not finished on the TV: settings answer 409.
+        self.setup_done = True
+        self.saves = True
         self.code: str | None = "K7Q2MX"
         self.clients: dict[str, str] = {}  # name -> HA1
         self.nonces: dict[str, int] = {}  # nonce -> last nc
@@ -54,6 +79,8 @@ class MockTv:
         app.router.add_post("/v1/register", self._register)
         app.router.add_post("/v1/start", self._start)
         app.router.add_post("/v1/stop", self._stop)
+        app.router.add_get("/v1/settings", self._read_settings)
+        app.router.add_post("/v1/settings/{field}/{value}", self._change_setting)
         return app
 
     async def start(self, port: int | None = None) -> int:
@@ -104,16 +131,48 @@ class MockTv:
         self.nonces[nonce] = 0
         return f'Digest realm="{REALM}", qop="auth", algorithm=SHA-256, nonce="{nonce}"' + (", stale=true" if stale else "")
 
-    def _set(self, request: web.Request, enabled: bool) -> web.Response:
-        self._record(request)
+    def _unauthorized(self, request: web.Request) -> web.Response | None:
+        """The 401 reply for an unsigned or wrongly signed request, or None when it's signed."""
         header = request.headers.get("Authorization")
         client, stale = self._authorize(request.method, request.raw_path, header)
-        if client is None:
-            return web.json_response(
-                {"error": "authentication required" if header is None else "nonce expired or already used; retry" if stale else "wrong username or API key"},
-                status=401,
-                headers={"WWW-Authenticate": self._challenge(stale)},
-            )
+        if client is not None:
+            return None
+        return web.json_response(
+            {"error": "authentication required" if header is None else "nonce expired or already used; retry" if stale else "wrong username or API key"},
+            status=401,
+            headers={"WWW-Authenticate": self._challenge(stale)},
+        )
+
+    async def _read_settings(self, request: web.Request) -> web.Response:
+        self._record(request)
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if not self.setup_done:
+            return web.json_response({"error": "open Overscan on the TV to finish setup"}, status=409)
+        return web.json_response(self.settings | {"screen": self.status["screen"]})
+
+    async def _change_setting(self, request: web.Request) -> web.Response:
+        self._record(request)
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if not self.setup_done:
+            return web.json_response({"error": "open Overscan on the TV to finish setup"}, status=409)
+        field, value = request.match_info["field"], request.match_info["value"]
+        if field in CHOICES and value in CHOICES[field]:
+            self.settings[field] = value
+            return web.json_response({field: value, "saved": self.saves})
+        if field == "area_id" and any(area["id"] == value for area in self.settings["areas"]):
+            if self.settings["areas_state"] != "ready":
+                return web.json_response({"error": "loading rooms. Retry after GET /v1/settings shows ready"}, status=409)
+            self.settings["area_id"] = value
+            self.status["area"] = next(area["name"] for area in self.settings["areas"] if area["id"] == value)
+            return web.json_response({field: value, "saved": True})
+        return web.json_response({"error": "invalid setting or value. See GET /v1/settings"}, status=400)
+
+    def _set(self, request: web.Request, enabled: bool) -> web.Response:
+        self._record(request)
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
         if self.refusal:
             return web.json_response({"error": self.refusal}, status=409)
         # ServiceApp.SetSyncFromApi: /start needs the screen on; /stop always works.

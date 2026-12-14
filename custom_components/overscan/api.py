@@ -8,6 +8,9 @@ The TV answers HTTP on port 8765, every endpoint under ``/v1``:
 - ``POST /v1/start`` and ``POST /v1/stop`` need HTTP Digest authentication
   (RFC 7616, SHA-256, qop=auth) with the name as the username and the key as
   the password, so the key never crosses the network.
+- ``GET /v1/settings`` and ``POST /v1/settings/{field}/{value}`` read and
+  change the picture settings and the room, with the same signing. The whole
+  change is in the signed path; there is no body.
 
 The port is open only while a device is registered or External access is open
 on the TV.
@@ -37,6 +40,7 @@ NAME_MAX_LENGTH = 64
 # expired or a counter that arrived out of order.
 _MAX_SIGN_ATTEMPTS = 3
 
+_PATH_SEGMENT = re.compile(r"[A-Za-z0-9_.-]+")
 _CHALLENGE_PARAM = re.compile(r'([A-Za-z][\w-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))')
 
 
@@ -88,6 +92,79 @@ SCREEN_STATES = (SCREEN_ON, SCREEN_DIM, SCREEN_OFF)
 # or /v1/start is sent: after the screen turned off, or when the service started.
 STATE_STANDBY = "standby"
 
+# Settings changed with POST /v1/settings/{field}/{value}.
+SETTING_BRIGHTNESS = "brightness"
+SETTING_COLOUR_MODE = "colour_mode"
+SETTING_RESPONSE_MODE = "response_mode"
+SETTING_AREA = "area_id"
+
+# The room list in /v1/settings: ready to use, being read, or unreadable.
+AREAS_READY = "ready"
+
+# Art Mode settings on the TV: Keep syncing, Pause on TV, Pause via API.
+ART_MODE_POLICIES = ("sync", "tv", "external")
+
+
+@dataclass(frozen=True, slots=True)
+class OverscanArea:
+    """An Entertainment area on the bridge. Names can repeat; IDs can't."""
+
+    id: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class OverscanSettings:
+    """The reply to ``GET /v1/settings``."""
+
+    brightness: str | None
+    colour_mode: str | None
+    response_mode: str | None
+    area_id: str | None
+    areas: tuple[OverscanArea, ...]
+    areas_state: str | None
+    choices: dict[str, tuple[str, ...]]
+    resume_on_wake: bool | None
+    art_mode_policy: str | None
+    # on or off; None while the TV has no reading ("unknown").
+    art_mode: str | None
+    art_seen: bool | None
+    art_paused: bool | None
+    raw: dict[str, Any]
+
+    @classmethod
+    def from_json(cls, data: Any) -> OverscanSettings:
+        """Read a settings reply; raise OverscanResponseError when it isn't one."""
+        if not isinstance(data, dict):
+            raise OverscanResponseError("The TV's settings reply was not a JSON object")
+        areas = tuple(
+            OverscanArea(area["id"], area["name"])
+            for area in data.get("areas") or ()
+            if isinstance(area, dict) and isinstance(area.get("id"), str) and isinstance(area.get("name"), str)
+        )
+        raw_choices = data.get("choices") if isinstance(data.get("choices"), dict) else {}
+        choices = {
+            field: tuple(value for value in values if isinstance(value, str))
+            for field, values in raw_choices.items()
+            if isinstance(values, list)
+        }
+        return cls(
+            brightness=_text(data.get("brightness")),
+            colour_mode=_text(data.get("colour_mode")),
+            response_mode=_text(data.get("response_mode")),
+            area_id=_text(data.get("area_id")),
+            areas=areas,
+            areas_state=_text(data.get("areas_state")),
+            choices=choices,
+            resume_on_wake=_flag(data.get("resume_on_wake")),
+            art_mode_policy=_text(data.get("art_mode_policy")),
+            art_mode=data.get("art_mode") if data.get("art_mode") in ("on", "off") else None,
+            art_seen=_flag(data.get("art_seen")),
+            art_paused=_flag(data.get("art_paused")),
+            raw=data,
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class OverscanStatus:
     """The reply to ``GET /v1/status``."""
@@ -126,6 +203,10 @@ class OverscanStatus:
 
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def _flag(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 def _whole(value: Any) -> int | None:
@@ -231,26 +312,43 @@ class OverscanClient:
         """Turn sync off."""
         await self._set_sync(False)
 
+    async def get_settings(self) -> OverscanSettings:
+        """Read the settings, the rooms and Art Mode. Needs the key."""
+        path = f"{API_PREFIX}/settings"
+        status, data = await self._signed("GET", path)
+        if status != 200:
+            raise _command_error(path, status, data)
+        return OverscanSettings.from_json(data)
+
+    async def set_setting(self, field: str, value: str) -> bool:
+        """Change one setting. Returns whether the TV could also save it."""
+        # The path is signed as sent, so it must need no percent-encoding.
+        if not _PATH_SEGMENT.fullmatch(field) or not _PATH_SEGMENT.fullmatch(value):
+            raise OverscanError(f"Invalid setting {field!r} or value {value!r}")
+        path = f"{API_PREFIX}/settings/{field}/{value}"
+        status, data = await self._signed("POST", path)
+        if status != 200:
+            raise _command_error(path, status, data)
+        return not isinstance(data, dict) or data.get("saved") is not False
+
     async def _set_sync(self, enabled: bool) -> None:
-        if not self._username or not self._api_key:
-            raise OverscanAuthError("This TV has not been paired")
         path = f"{API_PREFIX}/{'start' if enabled else 'stop'}"
-        status, data = await self._signed_post(path)
+        status, data = await self._signed("POST", path)
         message = _error_message(data)
         if status == 200:
             return
-        if status == 409:
-            if enabled and message and message.strip().lower() == _SCREEN_OFF_MESSAGE.lower():
-                raise OverscanScreenOffError(message)
-            raise OverscanRefusedError(message or "Sync can't change now")
-        raise OverscanError(message or f"The TV answered {path} with HTTP {status}")
+        if status == 409 and enabled and message and message.strip().lower() == _SCREEN_OFF_MESSAGE.lower():
+            raise OverscanScreenOffError(message)
+        raise _command_error(path, status, data)
 
-    async def _signed_post(self, path: str) -> tuple[int, Any]:
+    async def _signed(self, method: str, path: str) -> tuple[int, Any]:
+        if not self._username or not self._api_key:
+            raise OverscanAuthError("This TV has not been paired")
         async with self._lock:
             for _ in range(_MAX_SIGN_ATTEMPTS):
                 signed = self._nonce is not None
-                headers = {"Authorization": self._authorization("POST", path)} if signed else {}
-                status, data, response_headers = await self._request("POST", path, headers=headers)
+                headers = {"Authorization": self._authorization(method, path)} if signed else {}
+                status, data, response_headers = await self._request(method, path, headers=headers)
                 if status != 401:
                     return status, data
                 challenge = parse_challenge(response_headers.get("WWW-Authenticate"))
@@ -309,6 +407,13 @@ class OverscanClient:
         except ValueError as err:
             raise OverscanResponseError("The device did not answer with JSON") from err
         return status, data, response_headers
+
+
+def _command_error(path: str, status: int, data: Any) -> OverscanError:
+    message = _error_message(data)
+    if status == 409:
+        return OverscanRefusedError(message or "The TV can't do this now")
+    return OverscanError(message or f"The TV answered {path} with HTTP {status}")
 
 
 def _error_message(data: Any) -> str | None:

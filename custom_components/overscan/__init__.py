@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import DEFAULT_PORT, OverscanClient
-from .const import CONF_API_KEY
+from .const import CONF_API_KEY, DOMAIN
 from .coordinator import OverscanConfigEntry, OverscanCoordinator
 
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SELECT, Platform.SENSOR, Platform.SWITCH]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: OverscanConfigEntry) -> bool:
@@ -22,6 +23,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: OverscanConfigEntry) -> 
         entry.data[CONF_USERNAME],
         entry.data[CONF_API_KEY],
     )
+    # The Room selector replaced the Entertainment area sensor in 1.3.0.
+    registry = er.async_get(hass)
+    if old_area := registry.async_get_entity_id(Platform.SENSOR, DOMAIN, f"{entry.entry_id}_area"):
+        registry.async_remove(old_area)
+
     coordinator = OverscanCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator

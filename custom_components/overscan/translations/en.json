@@ -4,13 +4,20 @@
       "user": {
         "title": "Find Overscan on your TV",
         "description": "On the TV, open Overscan → Settings → External access and keep the page open. Enter the IP address it shows. Home Assistant connects to port {port}.",
-        "data": { "host": "IP address" },
-        "data_description": { "host": "For example 192.168.1.20. Give the TV a fixed address in your router so it doesn't change." }
+        "data": {
+          "host": "IP address"
+        },
+        "data_description": {
+          "host": "For example 192.168.1.20. Give the TV a fixed address in your router so it doesn't change."
+        }
       },
       "pair": {
         "title": "Pair with the TV",
         "description": "Enter the six-character code shown on the TV at {host}, under Overscan → Settings → External access.",
-        "data": { "code": "Pairing code", "name": "Device name" },
+        "data": {
+          "code": "Pairing code",
+          "name": "Device name"
+        },
         "data_description": {
           "code": "Letters and digits; case doesn't matter. The code works only while the page is open.",
           "name": "How the TV lists Home Assistant. Each paired device needs a different name."
@@ -19,7 +26,10 @@
       "reauth_confirm": {
         "title": "Pair with the TV again",
         "description": "The TV at {host} no longer accepts Home Assistant's key, for example after Forget devices. Open Overscan → Settings → External access and enter the code it shows.",
-        "data": { "code": "Pairing code", "name": "Device name" },
+        "data": {
+          "code": "Pairing code",
+          "name": "Device name"
+        },
         "data_description": {
           "code": "Letters and digits; case doesn't matter. The code works only while the page is open.",
           "name": "How the TV lists Home Assistant. Each paired device needs a different name."
@@ -28,7 +38,11 @@
       "reconfigure": {
         "title": "Change the address or pair again",
         "description": "Overscan shows the TV's IP address and a pairing code under Settings → External access. Leave the code empty to keep the current pairing. To pair again, for example after Forget devices, keep the page open and enter the code it shows.",
-        "data": { "host": "IP address", "code": "Pairing code", "name": "Device name" },
+        "data": {
+          "host": "IP address",
+          "code": "Pairing code",
+          "name": "Device name"
+        },
         "data_description": {
           "host": "For example 192.168.1.20.",
           "code": "Only to pair again. The code works only while the page is open.",
@@ -53,7 +67,49 @@
   },
   "entity": {
     "binary_sensor": {
-      "receiving": { "name": "Receiving picture" }
+      "receiving": {
+        "name": "Receiving picture"
+      },
+      "resume_on_wake": {
+        "name": "Resume on wake"
+      },
+      "art_paused": {
+        "name": "Art Mode pause"
+      },
+      "art_seen": {
+        "name": "Art Mode detected"
+      }
+    },
+    "select": {
+      "brightness": {
+        "name": "Brightness",
+        "state": {
+          "dim": "Dim",
+          "standard": "Standard",
+          "bright": "Bright",
+          "brighter": "Brighter",
+          "brightest": "Brightest"
+        }
+      },
+      "colour_mode": {
+        "name": "Color",
+        "state": {
+          "average": "Average",
+          "dominant": "Dominant"
+        }
+      },
+      "response_mode": {
+        "name": "Response",
+        "state": {
+          "current": "Current",
+          "direct": "Direct",
+          "output-clocked": "Output-clocked",
+          "fast": "Fast"
+        }
+      },
+      "room": {
+        "name": "Room"
+      }
     },
     "sensor": {
       "state": {
@@ -71,7 +127,6 @@
           "error": "Error"
         }
       },
-      "area": { "name": "Entertainment area" },
       "screen": {
         "name": "Screen",
         "state": {
@@ -80,18 +135,52 @@
           "off": "Off"
         }
       },
-      "service_started": { "name": "Service started" }
+      "service_started": {
+        "name": "Service started"
+      },
+      "art_mode_policy": {
+        "name": "Art Mode setting",
+        "state": {
+          "sync": "Keep syncing",
+          "tv": "Pause on TV",
+          "external": "Pause via API"
+        }
+      },
+      "art_mode": {
+        "name": "Art Mode",
+        "state": {
+          "on": "On",
+          "off": "Off"
+        }
+      }
     },
     "switch": {
-      "sync": { "name": "Sync" }
+      "sync": {
+        "name": "Sync"
+      }
     }
   },
   "exceptions": {
-    "update_failed": { "message": "Couldn't read the sync state: {error}" },
-    "auth_failed": { "message": "The TV no longer accepts Home Assistant's key. Pair again from the notification in Settings → Devices & services, or with Reconfigure on the integration." },
-    "screen_off": { "message": "The TV's screen is off, so it won't start sync. Turn the screen on first." },
-    "refused": { "message": "The TV can't change sync now: {reason}" },
-    "cannot_connect": { "message": "Couldn't reach the TV: {error}" },
-    "command_failed": { "message": "The TV couldn't change sync: {error}" }
+    "update_failed": {
+      "message": "Couldn't read the sync state: {error}"
+    },
+    "auth_failed": {
+      "message": "The TV no longer accepts Home Assistant's key. Pair again from the notification in Settings → Devices & services, or with Reconfigure on the integration."
+    },
+    "screen_off": {
+      "message": "The TV's screen is off, so it won't start sync. Turn the screen on first."
+    },
+    "refused": {
+      "message": "The TV can't do this now: {reason}"
+    },
+    "cannot_connect": {
+      "message": "Couldn't reach the TV: {error}"
+    },
+    "command_failed": {
+      "message": "The TV couldn't do this: {error}"
+    },
+    "unknown_room": {
+      "message": "The TV has no room called {room}. Its room list may have changed; try again."
+    }
   }
 }

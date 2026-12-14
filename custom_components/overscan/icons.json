@@ -3,7 +3,35 @@
     "binary_sensor": {
       "receiving": {
         "default": "mdi:television-shimmer",
-        "state": { "off": "mdi:television-off" }
+        "state": {
+          "off": "mdi:television-off"
+        }
+      },
+      "resume_on_wake": {
+        "default": "mdi:sleep",
+        "state": {
+          "off": "mdi:sleep-off"
+        }
+      },
+      "art_paused": {
+        "default": "mdi:image-frame"
+      },
+      "art_seen": {
+        "default": "mdi:image-frame"
+      }
+    },
+    "select": {
+      "brightness": {
+        "default": "mdi:brightness-6"
+      },
+      "colour_mode": {
+        "default": "mdi:palette"
+      },
+      "response_mode": {
+        "default": "mdi:speedometer"
+      },
+      "room": {
+        "default": "mdi:sofa"
       }
     },
     "sensor": {
@@ -22,7 +50,6 @@
           "error": "mdi:alert-circle-outline"
         }
       },
-      "area": { "default": "mdi:sofa" },
       "screen": {
         "default": "mdi:television",
         "state": {
@@ -30,12 +57,22 @@
           "off": "mdi:television-off"
         }
       },
-      "service_started": { "default": "mdi:restart" }
+      "service_started": {
+        "default": "mdi:restart"
+      },
+      "art_mode_policy": {
+        "default": "mdi:image-frame"
+      },
+      "art_mode": {
+        "default": "mdi:image-frame"
+      }
     },
     "switch": {
       "sync": {
         "default": "mdi:television-ambient-light",
-        "state": { "off": "mdi:television" }
+        "state": {
+          "off": "mdi:television"
+        }
       }
     }
   }

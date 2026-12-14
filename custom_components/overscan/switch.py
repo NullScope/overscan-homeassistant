@@ -10,17 +10,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .api import (
-    STATE_STANDBY,
-    OverscanAuthError,
-    OverscanConnectionError,
-    OverscanError,
-    OverscanRefusedError,
-    OverscanScreenOffError,
-)
+from .api import STATE_STANDBY, OverscanError, OverscanScreenOffError
 from .const import DOMAIN
 from .coordinator import OverscanConfigEntry
-from .entity import OverscanEntity
+from .entity import OverscanEntity, command_error
 
 # The TV answers one request at a time.
 PARALLEL_UPDATES = 1
@@ -45,7 +38,7 @@ class OverscanSyncSwitch(OverscanEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool:
-        return self.coordinator.data.syncing
+        return self.coordinator.data.status.syncing
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._set_sync(True)
@@ -57,29 +50,15 @@ class OverscanSyncSwitch(OverscanEntity, SwitchEntity):
         client = self.coordinator.client
         try:
             await (client.start() if enabled else client.stop())
-        except OverscanAuthError as err:
-            # The TV forgot this device, so pairing again is the only fix.
-            self.coordinator.config_entry.async_start_reauth(self.hass)
-            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="auth_failed") from err
         except OverscanScreenOffError as err:
             # The TV won't light the room while its screen is off; show the
             # screen state it reports now.
             await self.coordinator.async_request_refresh()
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="screen_off") from err
-        except OverscanRefusedError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="refused", translation_placeholders={"reason": str(err)}
-            ) from err
-        except OverscanConnectionError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="cannot_connect", translation_placeholders={"error": str(err)}
-            ) from err
         except OverscanError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="command_failed", translation_placeholders={"error": str(err)}
-            ) from err
+            raise command_error(self.coordinator, err) from err
         # Show the change now; the next poll brings the state as sync connects.
         data = self.coordinator.data
-        state = "waiting" if enabled and data.state == STATE_STANDBY else data.state
-        self.coordinator.async_set_updated_data(replace(data, enabled=enabled, state=state))
+        state = "waiting" if enabled and data.status.state == STATE_STANDBY else data.status.state
+        self.coordinator.async_set_updated_data(replace(data, status=replace(data.status, enabled=enabled, state=state)))
         await self.coordinator.async_request_refresh()

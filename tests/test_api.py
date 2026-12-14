@@ -10,10 +10,12 @@ from custom_components.overscan.api import (
     OverscanClient,
     OverscanCodeError,
     OverscanConnectionError,
+    OverscanError,
     OverscanNameError,
     OverscanRefusedError,
     OverscanResponseError,
     OverscanScreenOffError,
+    OverscanSettings,
     OverscanStatus,
     digest_response,
     normalize_code,
@@ -21,7 +23,7 @@ from custom_components.overscan.api import (
     valid_name,
 )
 
-from .mock_tv import MockTv
+from .mock_tv import KITCHEN, LIVING_ROOM, MockTv
 
 
 def test_digest_matches_rfc7616_example() -> None:
@@ -69,6 +71,40 @@ def test_screen_field() -> None:
         assert OverscanStatus.from_json(base | {"screen": value}).screen == value
     # "unknown" from TVs that don't report it.
     assert OverscanStatus.from_json(base | {"screen": "unknown"}).screen is None
+
+
+async def test_settings_read_and_change(mock_tv: MockTv) -> None:
+    async with aiohttp.ClientSession() as session:
+        username, key = await OverscanClient(session, "127.0.0.1", mock_tv.server.port).register("K7Q2MX", "HA")
+        client = OverscanClient(session, "127.0.0.1", mock_tv.server.port, username, key)
+        settings = await client.get_settings()
+        assert isinstance(settings, OverscanSettings)
+        assert (settings.brightness, settings.area_id, settings.areas_state) == ("standard", LIVING_ROOM, "ready")
+        assert [area.name for area in settings.areas] == ["Living room", "Kitchen"]
+        assert settings.choices["response_mode"] == ("current", "direct", "output-clocked", "fast")
+        assert settings.art_mode is None  # "unknown"
+
+        assert await client.set_setting("brightness", "bright") is True
+        assert await client.set_setting("area_id", KITCHEN) is True
+        assert (mock_tv.settings["brightness"], mock_tv.settings["area_id"]) == ("bright", KITCHEN)
+        # Signed like start and stop: the path, with the GET or POST, is what's signed.
+        assert ("POST", f"/v1/settings/area_id/{KITCHEN}", True) in mock_tv.requests
+
+        mock_tv.saves = False
+        assert await client.set_setting("colour_mode", "dominant") is False
+
+        with pytest.raises(OverscanError, match="invalid setting"):
+            await client.set_setting("brightness", "blinding")
+        with pytest.raises(OverscanError, match="Invalid setting"):
+            await client.set_setting("brightness", "a b")
+
+        mock_tv.settings["areas_state"] = "loading"
+        with pytest.raises(OverscanRefusedError, match="loading rooms"):
+            await client.set_setting("area_id", LIVING_ROOM)
+
+        mock_tv.forget_devices()
+        with pytest.raises(OverscanAuthError):
+            await client.get_settings()
 
 
 async def test_start_ends_standby(mock_tv: MockTv) -> None:
